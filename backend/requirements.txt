@@ -1,0 +1,13 @@
+# LLM Red Team Studio — backend
+fastapi==0.138.1
+uvicorn[standard]==0.49.0
+pydantic==2.13.4
+pydantic-settings==2.14.2
+sse-starlette==3.4.5
+httpx==0.28.1
+python-multipart==0.0.32
+PyYAML==6.0.2
+
+# Probe-based scanning engine (NVIDIA garak). Heavy — pulls torch/transformers.
+# promptfoo is invoked via `npx promptfoo@latest` and needs no Python package.
+garak==0.15.1

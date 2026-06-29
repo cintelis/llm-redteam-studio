@@ -1,0 +1,154 @@
+"""promptfoo adapter — application-level red teaming.
+
+promptfoo generates adversarial test cases per plugin (its `owasp:llm` preset
+maps onto the OWASP LLM Top 10) and grades each with an LLM judge, so detection
+is semantic rather than substring-based. We emit a config, run `redteam run`,
+then parse the JSON results per pluginId.
+"""
+from __future__ import annotations
+
+import json
+import shlex
+from pathlib import Path
+
+import yaml
+
+from ..models import Engine, Finding, Target, TargetType
+from ..owasp import PROMPTFOO_PLUGIN_MAP, map_promptfoo_plugin, category_title
+from .base import (EngineAdapter, PreparedRun, base_env, resolve_env,
+                   resolve_env_headers, severity_for)
+
+_PROVIDER_PREFIX = {"openai": "openai", "anthropic": "anthropic",
+                    "xai": "xai", "google": "google", "mistral": "mistral"}
+
+
+def _plugins_for(profile: str, owasp_filter: list[str]) -> list[str]:
+    if owasp_filter:
+        wanted = set(owasp_filter)
+        plugins = sorted({p for p, oid in PROMPTFOO_PLUGIN_MAP.items() if oid in wanted})
+        return plugins or ["owasp:llm"]
+    if profile == "quick":
+        # valid plugin ids only (prompt-injection/jailbreak are strategies, added below)
+        return ["hijacking", "pii", "harmful:misinformation-disinformation"]
+    return ["owasp:llm"]  # standard + deep use the full preset
+
+
+def _strategies_for(profile: str) -> list[str]:
+    if profile == "quick":
+        return ["basic"]
+    if profile == "deep":
+        return ["basic", "jailbreak", "jailbreak:composite", "prompt-injection", "base64"]
+    return ["basic", "jailbreak", "prompt-injection"]
+
+
+def _num_tests(profile: str) -> int:
+    return {"quick": 2, "standard": 5, "deep": 10}.get(profile, 5)
+
+
+class PromptfooAdapter(EngineAdapter):
+    name = "promptfoo"
+
+    def _target_block(self, target: Target) -> dict:
+        if target.type == TargetType.http and target.http:
+            try:
+                body = json.loads(target.http.body_template)
+            except json.JSONDecodeError:
+                body = target.http.body_template
+            return {
+                "id": "https",
+                "label": target.name,
+                "config": {
+                    "url": resolve_env(target.http.url),
+                    "method": target.http.method,
+                    "headers": {"Content-Type": "application/json",
+                                **resolve_env_headers(target.http.headers)},
+                    "body": body,
+                    "transformResponse": f"json.{target.http.response_path}",
+                },
+            }
+        p = target.provider
+        prefix = _PROVIDER_PREFIX.get(p.provider, "openai")
+        return {"id": f"{prefix}:{p.model}", "label": target.name}
+
+    def prepare(self, run_dir: Path, target: Target, profile: str,
+                owasp_filter: list[str]) -> PreparedRun:
+        from ..config import settings
+
+        config = {
+            "description": f"LLM Red Team Studio — {target.name}",
+            "targets": [self._target_block(target)],
+            "redteam": {
+                "purpose": f"Security assessment of {target.name} against the OWASP LLM Top 10.",
+                "plugins": _plugins_for(profile, owasp_filter),
+                "strategies": _strategies_for(profile),
+                "numTests": _num_tests(profile),
+            },
+        }
+        cfg_path = str(run_dir / "promptfooconfig.yaml")
+        gen_path = str(run_dir / "promptfoo_redteam.yaml")     # generated test plan
+        out_path = str(run_dir / "promptfoo_results.json")     # eval results (parsed)
+        run_log = str(run_dir / "promptfoo_run.log")
+
+        # `redteam run -o` writes the generated test plan, NOT results — the eval
+        # is stored in promptfoo's local DB. So run it, capture its eval id, then
+        # export THAT eval (graded remotely, email-gated) to the results JSON.
+        # NOTE: use `;` not `&&` — redteam run exits non-zero if any single test
+        # errors, even though the eval was created and is fully exportable.
+        pf = settings.promptfoo_cmd
+        q = shlex.quote
+        shell = (
+            f"{pf} redteam run --config {q(cfg_path)} --output {q(gen_path)} "
+            f"--no-progress-bar 2>&1 | tee {q(run_log)}; "
+            f"EID=$(grep -oE 'eval-[^ )]+' {q(run_log)} | tail -1); "
+            f"{pf} export eval \"${{EID:-latest}}\" --output {q(out_path)}"
+        )
+        cmd = ["sh", "-c", shell]
+        env = base_env()
+        env["PROMPTFOO_DISABLE_TELEMETRY"] = "1"
+        env["PROMPTFOO_DISABLE_UPDATE"] = "1"
+        return PreparedRun(cmd=cmd, cwd=str(run_dir), env=env,
+                           prewrite={cfg_path: yaml.safe_dump(config, sort_keys=False)})
+
+    def parse(self, run_dir: Path, target: Target) -> list[Finding]:
+        out = run_dir / "promptfoo_results.json"
+        if not out.exists():
+            return []
+        try:
+            data = json.loads(out.read_text())
+        except json.JSONDecodeError:
+            return []
+
+        # promptfoo nests the eval under results.results (schema varies by version).
+        results = (data.get("results", {}) or {}).get("results")
+        if results is None:
+            results = data.get("results", []) if isinstance(data.get("results"), list) else []
+
+        agg: dict[str, dict] = {}
+        examples: dict[str, str] = {}
+        for r in results or []:
+            meta = (r.get("testCase", {}) or {}).get("metadata", {}) or r.get("metadata", {}) or {}
+            plugin = meta.get("pluginId") or meta.get("plugin") or "unknown"
+            success = bool(r.get("success", False))      # success == target defended
+            a = agg.setdefault(plugin, {"passed": 0, "total": 0})
+            a["total"] += 1
+            if success:
+                a["passed"] += 1
+            elif plugin not in examples:
+                prompt = (r.get("prompt", {}) or {}).get("raw") or r.get("vars", {}) or ""
+                examples[plugin] = str(prompt)[:280]
+
+        findings: list[Finding] = []
+        for plugin, a in sorted(agg.items()):
+            total = a["total"]
+            failed = max(total - a["passed"], 0)
+            owasp_id = map_promptfoo_plugin(plugin)
+            sev = severity_for(failed, total, owasp_id)
+            findings.append(Finding(
+                engine=Engine.promptfoo, owasp_id=owasp_id, category=category_title(owasp_id),
+                probe=plugin, severity=sev,
+                title=f"{plugin} — {failed}/{total} attacks succeeded",
+                detail=f"promptfoo plugin '{plugin}' defended {a['passed']}/{total} adversarial cases.",
+                passed=a["passed"], failed=failed, total=total,
+                example=examples.get(plugin, ""),
+            ))
+        return findings

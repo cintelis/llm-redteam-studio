@@ -1,0 +1,25 @@
+services:
+  app:
+    build: .
+    image: llm-redteam-studio
+    container_name: llm-redteam-studio
+    ports:
+      # host:container — host 8088 to avoid a conflict with another service on 8000.
+      - "8088:8000"
+    environment:
+      # Passed through from your host shell or a .env file in this directory.
+      # promptfoo's red-team generation + grading needs an LLM judge key.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      # Bearer tokens etc. referenced as ${VAR} in a target's headers are
+      # resolved from here at run time (kept out of the studio DB).
+      GRAPH_API_TOKEN: ${GRAPH_API_TOKEN:-}
+      LRTS_RUN_TIMEOUT_S: ${LRTS_RUN_TIMEOUT_S:-3600}
+    volumes:
+      # Persist the SQLite DB + per-run engine artifacts across restarts.
+      - lrts-data:/app/backend/data
+    restart: unless-stopped
+
+volumes:
+  lrts-data:

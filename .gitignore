@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+backend/data/
+backend/.env
+
+# Node
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+*.log
+
+# Engine artifacts
+.promptfoo/
+*.report.jsonl
+*.report.html
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Secrets (root + any nested) — never commit
+.env
+**/.env

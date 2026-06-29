@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+/* ── Design tokens ──────────────────────────────────────────────────────── */
+@theme {
+  --color-bg: #0a0e16;
+  --color-surface: #111827;
+  --color-surface-2: #161f2e;
+  --color-border: #233048;
+  --color-muted: #8a98ad;
+  --color-text: #e6ecf5;
+
+  --color-brand: #38e8c8;        /* teal — the "studio" accent */
+  --color-brand-dim: #1c8f7e;
+
+  --color-crit: #f43f5e;
+  --color-high: #fb923c;
+  --color-med: #fbbf24;
+  --color-low: #38bdf8;
+  --color-info: #64748b;
+  --color-safe: #34d399;
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* Use min-height (not height) so pages taller than the viewport scroll
+   normally instead of being clipped to 100vh. */
+#root { min-height: 100vh; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* faint grid texture on the app background */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 15% 0%, rgba(56, 232, 200, 0.06), transparent 40%),
+    radial-gradient(circle at 85% 100%, rgba(56, 232, 200, 0.04), transparent 45%);
+  z-index: 0;
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@layer utilities {
+  .card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 14px;
+  }
+  .mono { font-family: var(--font-mono); }
+}
