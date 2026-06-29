@@ -38,6 +38,25 @@ _ADAPTERS: dict[Engine, EngineAdapter] = {
     Engine.promptfoo: PromptfooAdapter(),
 }
 
+# How often to re-parse partial engine output and refresh run metrics (seconds).
+_PROGRESS_INTERVAL_S = 6
+
+
+def _count_attempts(run_dir: Path) -> int:
+    """Count prompts fired so far — garak logs one 'attempt' row per prompt to its
+    report jsonl as it goes, giving a live progress signal well before any probe
+    finishes. (promptfoo writes results only at the end, so it contributes 0 here.)"""
+    total = 0
+    for report in run_dir.glob("garak*.report.jsonl"):
+        try:
+            with report.open() as fh:
+                for line in fh:
+                    if '"entry_type": "attempt"' in line:
+                        total += 1
+        except OSError:
+            pass
+    return total
+
 
 def compute_metrics(findings: list[Finding]) -> RunMetrics:
     total = sum(f.total for f in findings)
@@ -115,6 +134,26 @@ class RunManager:
         save_run(run)
         return run
 
+    def _aggregate(self, run: Run, target) -> None:
+        """Re-parse whatever each engine has written so far and refresh the run's
+        findings/metrics. Safe to call mid-run: garak writes eval rows as probes
+        finish, and the adapters tolerate partial/locked files (return what's
+        parseable). This is what makes the dashboard update in near-real-time."""
+        findings: list[Finding] = []
+        attempts = 0
+        for engine in run.engines:
+            rd = Path(settings.runs_dir) / run.id / engine.value
+            if rd.exists():
+                try:
+                    findings.extend(_ADAPTERS[engine].parse(rd, target))
+                except Exception:  # noqa: BLE001 - mid-write file, ignore this tick
+                    pass
+                attempts += _count_attempts(rd)
+        run.findings = findings
+        run.metrics = compute_metrics(findings)
+        run.metrics.attempts = attempts
+        save_run(run)
+
     async def execute(self, run: Run) -> None:
         active = _ActiveRun()
         self._active[run.id] = active
@@ -125,7 +164,15 @@ class RunManager:
         active.emit(f"▶ Run {run.id} started against '{run.target_name}' "
                     f"[{run.profile.value}] engines={[e.value for e in run.engines]}")
 
-        all_findings: list[Finding] = []
+        async def progress_loop() -> None:
+            try:
+                while True:
+                    await asyncio.sleep(_PROGRESS_INTERVAL_S)
+                    self._aggregate(run, target)
+            except asyncio.CancelledError:
+                pass
+
+        progress = asyncio.create_task(progress_loop())
         try:
             for engine in run.engines:
                 if active.cancelled:
@@ -142,12 +189,11 @@ class RunManager:
                     await self._spawn(active, prepared.cmd, prepared.cwd, prepared.env)
                     found = adapter.parse(run_dir, target)
                     active.emit(f"✓ {engine.value}: parsed {len(found)} OWASP findings")
-                    all_findings.extend(found)
+                    self._aggregate(run, target)   # refresh as soon as the engine finishes
                 except Exception as exc:  # noqa: BLE001 - surface per-engine failure, keep going
                     active.emit(f"✗ {engine.value} failed: {exc}")
 
-            run.findings = all_findings
-            run.metrics = compute_metrics(all_findings)
+            self._aggregate(run, target)           # final, authoritative aggregate
             run.status = RunStatus.cancelled if active.cancelled else RunStatus.completed
             run.finished_at = now_iso()
             active.emit(f"\n■ Run {run.status.value}. Resilience "
@@ -158,6 +204,7 @@ class RunManager:
             run.finished_at = now_iso()
             active.emit(f"\n✗ Run failed: {exc}")
         finally:
+            progress.cancel()
             run.log = active.log[-3000:]   # persist console so it's viewable later
             save_run(run)
             active.close()

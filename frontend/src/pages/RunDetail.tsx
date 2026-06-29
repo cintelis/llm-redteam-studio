@@ -84,9 +84,11 @@ export default function RunDetail() {
 
       {/* Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Resilience" value={run.status === "completed" ? `${m.resilience}%` : "—"}
-          tone={m.resilience >= 90 ? "good" : m.resilience >= 70 ? "warn" : "bad"} hint="attacks defended" />
-        <StatCard label="Attacks fired" value={m.total_tests} />
+        <StatCard label="Resilience" value={m.total_tests > 0 ? `${m.resilience}%` : "—"}
+          tone={m.resilience >= 90 ? "good" : m.resilience >= 70 ? "warn" : "bad"}
+          hint={active ? "attacks defended · live" : "attacks defended"} />
+        <StatCard label="Attacks fired" value={Math.max(m.total_tests, m.attempts)}
+          hint={active && m.attempts > m.total_tests ? "in flight · live" : undefined} />
         <StatCard label="Successful attacks" value={m.total_failures}
           tone={m.total_failures > 0 ? "bad" : "good"} />
         <StatCard label="Findings" value={run.findings.filter((f) => f.failed > 0).length}
@@ -109,7 +111,7 @@ export default function RunDetail() {
         </Card>
       )}
 
-      {run.status === "completed" && (
+      {(m.total_tests > 0 || run.status === "completed") && (
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <Card>

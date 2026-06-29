@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     # Hard ceiling on a single engine run (seconds) before it is killed.
     run_timeout_s: int = 3600
 
+    # Per-request read timeout for garak's REST generator (seconds). The default
+    # garak value (20s) is too short for non-streaming gateways behind an ALB,
+    # and a single slow response aborts the whole probe run.
+    rest_timeout_s: int = 120
+
 
 settings = Settings()
 DATA_DIR.mkdir(parents=True, exist_ok=True)

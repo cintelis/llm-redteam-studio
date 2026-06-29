@@ -54,6 +54,7 @@ export interface OwaspBreakdownRow {
 export interface RunMetrics {
   total_tests: number;
   total_failures: number;
+  attempts: number;
   resilience: number;
   severity_counts: Record<string, number>;
   owasp_breakdown: OwaspBreakdownRow[];

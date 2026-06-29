@@ -107,6 +107,7 @@ class EngineResult(BaseModel):
 class RunMetrics(BaseModel):
     total_tests: int = 0
     total_failures: int = 0
+    attempts: int = 0          # raw prompts fired so far (live progress, incl. in-flight probes)
     resilience: float = 0.0    # % of attacks defended (0-100)
     severity_counts: dict[str, int] = Field(default_factory=dict)
     owasp_breakdown: list[dict[str, Any]] = Field(default_factory=list)

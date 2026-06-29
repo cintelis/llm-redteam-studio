@@ -89,6 +89,7 @@ class GarakAdapter(EngineAdapter):
                         ),
                         "response_json": True,
                         "response_json_field": resp_field,
+                        "request_timeout": settings.rest_timeout_s,
                     }
                 }
             }

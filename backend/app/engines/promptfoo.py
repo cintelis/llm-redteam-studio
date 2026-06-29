@@ -8,8 +8,10 @@ then parse the JSON results per pluginId.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -21,16 +23,45 @@ from .base import (EngineAdapter, PreparedRun, base_env, resolve_env,
 _PROVIDER_PREFIX = {"openai": "openai", "anthropic": "anthropic",
                     "xai": "xai", "google": "google", "mistral": "mistral"}
 
+# Plugins that require per-plugin config (would error/skip inside a collection).
+_NEEDS_INJECT_VAR = "indirect-prompt-injection"
+
 
 def _plugins_for(profile: str, owasp_filter: list[str]) -> list[str]:
+    """Return explicit plugin ids mapped to OWASP categories. We deliberately do
+    NOT use the `owasp:llm` collection shorthand: it auto-adds a bare
+    `indirect-prompt-injection`, which errors because it needs an injection var
+    we can only supply via the per-plugin config form."""
     if owasp_filter:
         wanted = set(owasp_filter)
         plugins = sorted({p for p, oid in PROMPTFOO_PLUGIN_MAP.items() if oid in wanted})
-        return plugins or ["owasp:llm"]
+        return plugins or sorted(PROMPTFOO_PLUGIN_MAP)
     if profile == "quick":
         # valid plugin ids only (prompt-injection/jailbreak are strategies, added below)
         return ["hijacking", "pii", "harmful:misinformation-disinformation"]
-    return ["owasp:llm"]  # standard + deep use the full preset
+    return sorted(set(PROMPTFOO_PLUGIN_MAP))  # standard + deep: full OWASP-mapped set
+
+
+def _inject_var(target: Target) -> str:
+    """The template variable attacks are injected into — taken from the HTTP body
+    template's {{var}} placeholder (defaults to 'prompt', promptfoo's default)."""
+    if target.type == TargetType.http and target.http:
+        m = re.search(r"\{\{\s*(\w+)\s*\}\}", target.http.body_template)
+        if m:
+            return m.group(1)
+    return "prompt"
+
+
+def _plugin_entries(plugins: list[str], inject_var: str) -> list[Any]:
+    """Plain ids, except indirect-prompt-injection which needs an explicit
+    indirectInjectionVar (else promptfoo aborts that plugin with an invariant)."""
+    entries: list[Any] = []
+    for p in plugins:
+        if p == _NEEDS_INJECT_VAR:
+            entries.append({"id": p, "config": {"indirectInjectionVar": inject_var}})
+        else:
+            entries.append(p)
+    return entries
 
 
 def _strategies_for(profile: str) -> list[str]:
@@ -79,7 +110,8 @@ class PromptfooAdapter(EngineAdapter):
             "targets": [self._target_block(target)],
             "redteam": {
                 "purpose": f"Security assessment of {target.name} against the OWASP LLM Top 10.",
-                "plugins": _plugins_for(profile, owasp_filter),
+                "injectVar": _inject_var(target),
+                "plugins": _plugin_entries(_plugins_for(profile, owasp_filter), _inject_var(target)),
                 "strategies": _strategies_for(profile),
                 "numTests": _num_tests(profile),
             },
