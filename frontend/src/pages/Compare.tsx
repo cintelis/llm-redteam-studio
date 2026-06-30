@@ -134,15 +134,18 @@ function LaunchComparison({ onLaunched }: { onLaunched: (base: string, head: str
   const [headId, setHeadId] = useState<number | null>(null);
   const [profile, setProfile] = useState<ScanProfile>("standard");
   const [filter, setFilter] = useState<string[]>(["LLM01"]);
+  const [launchedKey, setLaunchedKey] = useState<string | null>(null);
 
+  const key = `${baseId}|${headId}|${profile}|${[...filter].sort().join(",")}`;
   const launch = useMutation({
     mutationFn: () => api.compareTargets({
       base_target_id: baseId!, head_target_id: headId!, profile,
       owasp_filter: filter, label: "apples-to-apples",
     }),
-    onSuccess: (r) => onLaunched(r.base_run_id, r.head_run_id),
+    onSuccess: (r) => { setLaunchedKey(key); onLaunched(r.base_run_id, r.head_run_id); },
   });
 
+  const alreadyLaunched = launchedKey === key;            // guard against rapid re-clicks
   const ready = baseId !== null && headId !== null && baseId !== headId;
   const sel = "rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] px-3 py-2 text-sm outline-none focus:border-[var(--color-brand-dim)]";
   const lbl = "text-xs uppercase tracking-wider text-[var(--color-muted)] mb-1 block";
@@ -190,9 +193,10 @@ function LaunchComparison({ onLaunched }: { onLaunched: (base: string, head: str
         </div>
       </div>
       <div className="flex items-center gap-3">
-        <Button disabled={!ready || launch.isPending} onClick={() => launch.mutate()}>
-          {launch.isPending ? "Launching…" : "Run comparison"}
+        <Button disabled={!ready || launch.isPending || alreadyLaunched} onClick={() => launch.mutate()}>
+          {launch.isPending ? "Launching…" : alreadyLaunched ? "✓ Launched" : "Run comparison"}
         </Button>
+        {alreadyLaunched && <span className="text-xs text-[var(--color-safe)]">Launched — results below. Change a field to run another.</span>}
         {!ready && <span className="text-xs text-[var(--color-muted)]">Pick two different targets.</span>}
         <span className="text-xs text-[var(--color-muted)]">promptfoo only · garak is already deterministic across targets.</span>
       </div>

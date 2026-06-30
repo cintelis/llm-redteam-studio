@@ -6,6 +6,7 @@ import NewScan from "./pages/NewScan.tsx";
 import Runs from "./pages/Runs.tsx";
 import RunDetail from "./pages/RunDetail.tsx";
 import Compare from "./pages/Compare.tsx";
+import Findings from "./pages/Findings.tsx";
 
 export default function App() {
   return (
@@ -17,6 +18,7 @@ export default function App() {
         <Route path="/runs" element={<Runs />} />
         <Route path="/runs/:id" element={<RunDetail />} />
         <Route path="/compare" element={<Compare />} />
+        <Route path="/findings" element={<Findings />} />
       </Routes>
     </Layout>
   );

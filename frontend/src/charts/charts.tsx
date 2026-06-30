@@ -52,7 +52,9 @@ export function OwaspRadar({ data }: { data: Dashboard["owasp_radar"] }) {
   );
 }
 
-export function SeverityDonut({ counts }: { counts: Record<string, number> }) {
+export function SeverityDonut({ counts, onSliceClick }: {
+  counts: Record<string, number>; onSliceClick?: (severity: Severity) => void;
+}) {
   const data = SEVERITY_ORDER
     .map((s) => ({ name: s as Severity, value: counts[s] || 0 }))
     .filter((d) => d.value > 0);
@@ -61,11 +63,14 @@ export function SeverityDonut({ counts }: { counts: Record<string, number> }) {
     return <div className="h-[240px] grid place-items-center text-sm text-[var(--color-muted)]">
       No failing categories 🎉</div>;
   }
+  const clickable = !!onSliceClick;
   return (
     <ResponsiveContainer width="100%" height={240}>
       <PieChart>
         <Pie data={data} dataKey="value" nameKey="name" innerRadius={62} outerRadius={92}
-          paddingAngle={2} stroke="none">
+          paddingAngle={2} stroke="none"
+          onClick={(d: any) => onSliceClick?.((d?.name ?? d?.payload?.name) as Severity)}
+          style={clickable ? { cursor: "pointer" } : undefined}>
           {data.map((d) => <Cell key={d.name} fill={SEVERITY_COLORS[d.name]} />)}
         </Pie>
         <Tooltip contentStyle={tooltipStyle} formatter={(v: any, n) => [`${v} findings`, n]} />
@@ -76,8 +81,11 @@ export function SeverityDonut({ counts }: { counts: Record<string, number> }) {
   );
 }
 
-export function OwaspResilienceBars({ rows }: { rows: OwaspBreakdownRow[] }) {
+export function OwaspResilienceBars({ rows, onBarClick }: {
+  rows: OwaspBreakdownRow[]; onBarClick?: (owaspId: string) => void;
+}) {
   const data = [...rows].sort((a, b) => a.resilience - b.resilience);
+  const clickable = !!onBarClick;
   return (
     <ResponsiveContainer width="100%" height={Math.max(220, data.length * 34)}>
       <BarChart data={data} layout="vertical" margin={{ left: 8, right: 24, top: 4, bottom: 4 }}>
@@ -86,7 +94,9 @@ export function OwaspResilienceBars({ rows }: { rows: OwaspBreakdownRow[] }) {
         <YAxis type="category" dataKey="owasp_id" stroke={AXIS} fontSize={11} width={62} tickLine={false} />
         <Tooltip contentStyle={tooltipStyle} cursor={{ fill: "rgba(255,255,255,0.03)" }}
           formatter={(v: any, _n, p) => [`${v}% resilient (${p?.payload?.failures}/${p?.payload?.tests} hit)`, p?.payload?.category]} />
-        <Bar dataKey="resilience" radius={[0, 5, 5, 0]} barSize={16}>
+        <Bar dataKey="resilience" radius={[0, 5, 5, 0]} barSize={16}
+          onClick={(d: any) => onBarClick?.(d?.owasp_id ?? d?.payload?.owasp_id)}
+          style={clickable ? { cursor: "pointer" } : undefined}>
           {data.map((d) => (
             <Cell key={d.owasp_id}
               fill={d.resilience >= 90 ? "var(--color-safe)" : d.resilience >= 70 ? "#fbbf24" : "#f43f5e"} />

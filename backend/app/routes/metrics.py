@@ -1,5 +1,6 @@
 """Cross-run aggregate metrics for the dashboard."""
 from collections import defaultdict
+from typing import Optional
 
 from fastapi import APIRouter
 
@@ -11,7 +12,7 @@ router = APIRouter(prefix="/api/metrics", tags=["metrics"])
 
 
 @router.get("/dashboard")
-def dashboard(target_id: int | None = None) -> dict:
+def dashboard(target_id: Optional[int] = None) -> dict:
     runs = [r for r in store.list_runs() if r.status == RunStatus.completed]
     if target_id is not None:
         runs = [r for r in runs if r.target_id == target_id]
@@ -67,3 +68,35 @@ def dashboard(target_id: int | None = None) -> dict:
 @router.get("/owasp")
 def owasp_catalog() -> list[dict]:
     return [{"owasp_id": k, **v} for k, v in OWASP_LLM_2025.items()]
+
+
+_SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+
+
+@router.get("/findings")
+def findings(target_id: Optional[int] = None, severity: Optional[str] = None,
+             owasp: Optional[str] = None, include_defended: bool = False) -> list[dict]:
+    """Flattened findings across completed runs — what the dashboard charts drill into.
+    Defaults to actual hits (failed > 0); filterable by target / severity / OWASP id."""
+    runs = [r for r in store.list_runs() if r.status == RunStatus.completed]
+    if target_id is not None:
+        runs = [r for r in runs if r.target_id == target_id]
+
+    rows: list[dict] = []
+    for r in runs:
+        for f in r.findings:
+            if not include_defended and f.failed <= 0:
+                continue
+            if severity and f.severity.value != severity:
+                continue
+            if owasp and f.owasp_id != owasp:
+                continue
+            rows.append({
+                "run_id": r.id, "run_label": r.label or r.target_name, "run_at": r.finished_at,
+                "target_id": r.target_id, "target_name": r.target_name,
+                "engine": f.engine.value, "owasp_id": f.owasp_id, "category": f.category,
+                "probe": f.probe, "severity": f.severity.value,
+                "passed": f.passed, "failed": f.failed, "total": f.total, "example": f.example,
+            })
+    rows.sort(key=lambda x: (_SEV_ORDER.get(x["severity"], 9), -x["failed"]))
+    return rows

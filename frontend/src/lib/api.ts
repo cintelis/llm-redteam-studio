@@ -1,5 +1,5 @@
 import type {
-  Dashboard, OwaspCategory, Run, RunDiff, ScanProfile, Engine, Target,
+  Dashboard, FindingRow, OwaspCategory, Run, RunDiff, ScanProfile, Engine, Target,
 } from "./types";
 
 async function http<T>(url: string, init?: RequestInit): Promise<T> {
@@ -47,10 +47,22 @@ export const api = {
     http<Run>("/api/runs", { method: "POST", body: JSON.stringify(r) }),
   cancelRun: (id: string) =>
     http<{ cancelled: boolean }>(`/api/runs/${id}/cancel`, { method: "POST" }),
+  deleteRun: (id: string) =>
+    http<void>(`/api/runs/${id}`, { method: "DELETE" }),
+  cleanupRuns: (statuses: string[] = ["cancelled", "failed"]) =>
+    http<{ deleted: number }>("/api/runs/cleanup", { method: "POST", body: JSON.stringify({ statuses }) }),
 
   dashboard: (targetId?: number) =>
     http<Dashboard>(`/api/metrics/dashboard${targetId ? `?target_id=${targetId}` : ""}`),
   owaspCatalog: () => http<OwaspCategory[]>("/api/metrics/owasp"),
+  findings: (p: { target_id?: number; severity?: string; owasp?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (p.target_id) q.set("target_id", String(p.target_id));
+    if (p.severity) q.set("severity", p.severity);
+    if (p.owasp) q.set("owasp", p.owasp);
+    const s = q.toString();
+    return http<FindingRow[]>(`/api/metrics/findings${s ? `?${s}` : ""}`);
+  },
 
   reportUrl: (id: string, download = false) =>
     `/api/runs/${id}/report${download ? "?download=1" : ""}`,

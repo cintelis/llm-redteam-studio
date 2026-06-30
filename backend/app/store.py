@@ -124,6 +124,21 @@ def list_runs(limit: int = 200) -> list[Run]:
     return [Run.model_validate_json(r["payload"]) for r in rows]
 
 
+def delete_run(rid: str) -> None:
+    with _conn() as c:
+        c.execute("DELETE FROM runs WHERE id=?", (rid,))
+
+
+def delete_runs_by_status(statuses: list[str]) -> int:
+    statuses = [s for s in statuses if s in ("cancelled", "failed", "completed", "queued")]
+    if not statuses:
+        return 0
+    placeholders = ",".join("?" for _ in statuses)
+    with _conn() as c:
+        cur = c.execute(f"DELETE FROM runs WHERE status IN ({placeholders})", statuses)
+        return cur.rowcount
+
+
 def reconcile_orphaned_runs() -> int:
     """Any run still 'running'/'queued' at startup was killed by a restart (its
     subprocess was a child of the previous process). Mark them failed so they

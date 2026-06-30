@@ -84,6 +84,23 @@ export interface OwaspCategory {
   short: string;
 }
 
+export interface FindingRow {
+  run_id: string;
+  run_label: string;
+  run_at: string;
+  target_id: number;
+  target_name: string;
+  engine: Engine;
+  owasp_id: string;
+  category: string;
+  probe: string;
+  severity: Severity;
+  passed: number;
+  failed: number;
+  total: number;
+  example: string;
+}
+
 export interface Dashboard {
   summary: {
     runs: number;

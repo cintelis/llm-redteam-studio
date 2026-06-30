@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     # and a single slow response aborts the whole probe run.
     rest_timeout_s: int = 120
 
+    # Max scans executing at once. Excess runs stay 'queued' and start as slots
+    # free — protects the target gateway from a pile-up of concurrent scans.
+    max_concurrent_runs: int = 2
+
 
 settings = Settings()
 DATA_DIR.mkdir(parents=True, exist_ok=True)

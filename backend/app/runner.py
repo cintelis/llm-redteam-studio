@@ -41,6 +41,10 @@ _ADAPTERS: dict[Engine, EngineAdapter] = {
 # How often to re-parse partial engine output and refresh run metrics (seconds).
 _PROGRESS_INTERVAL_S = 6
 
+# Gate concurrent scans so a pile-up can't flood the target gateway. Excess runs
+# wait here (status stays 'queued') until a slot frees.
+_RUN_SLOTS = asyncio.Semaphore(settings.max_concurrent_runs)
+
 
 def _count_attempts(run_dir: Path) -> int:
     """Count prompts fired so far — garak logs one 'attempt' row per prompt to its
@@ -158,6 +162,9 @@ class RunManager:
         active = _ActiveRun()
         self._active[run.id] = active
         target = get_target(run.target_id)
+        if _RUN_SLOTS.locked():
+            active.emit(f"⏳ Run {run.id} queued — waiting for a free scan slot…")
+        await _RUN_SLOTS.acquire()             # released in the finally below
         run.status = RunStatus.running
         run.started_at = now_iso()
         save_run(run)
@@ -208,6 +215,7 @@ class RunManager:
             run.log = active.log[-3000:]   # persist console so it's viewable later
             save_run(run)
             active.close()
+            _RUN_SLOTS.release()
 
     async def execute_comparison(self, runs: list[Run], targets: list[Target],
                                  profile: str, owasp_filter: list[str]) -> None:
@@ -217,6 +225,7 @@ class RunManager:
         base_dir = Path(settings.runs_dir) / f"cmp_{runs[0].id}"
         gen_dir = base_dir / "_gen"
         gen_dir.mkdir(parents=True, exist_ok=True)
+        await _RUN_SLOTS.acquire()             # one slot for the whole comparison
         for r in runs:
             r.status = RunStatus.running
             r.started_at = now_iso()
@@ -269,6 +278,8 @@ class RunManager:
                     run.finished_at = now_iso()
                     run.log = (gen_log + [f"✗ comparison failed: {exc}"])[-3000:]
                     save_run(run)
+        finally:
+            _RUN_SLOTS.release()
 
     async def _spawn(self, active: _ActiveRun, cmd: list[str], cwd: str,
                      env: dict[str, str]) -> None:

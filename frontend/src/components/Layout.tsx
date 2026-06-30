@@ -1,13 +1,14 @@
 import { NavLink, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
 import clsx from "clsx";
-import { LayoutDashboard, Crosshair, Target as TargetIcon, History, ShieldHalf, Plus, GitCompare } from "lucide-react";
+import { LayoutDashboard, Crosshair, Target as TargetIcon, History, ShieldHalf, Plus, GitCompare, ListChecks } from "lucide-react";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/scan", label: "New Scan", icon: Crosshair, end: false },
   { to: "/targets", label: "Targets", icon: TargetIcon, end: false },
   { to: "/runs", label: "Runs", icon: History, end: false },
+  { to: "/findings", label: "Findings", icon: ListChecks, end: false },
   { to: "/compare", label: "Compare", icon: GitCompare, end: false },
 ];
 

@@ -20,6 +20,10 @@ class CompareTargetsRequest(BaseModel):
     owasp_filter: list[str] = Field(default_factory=list)
     label: str = ""
 
+
+class CleanupRequest(BaseModel):
+    statuses: list[str] = Field(default_factory=lambda: ["cancelled", "failed"])
+
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
 
@@ -37,6 +41,23 @@ async def start_run(req: ScanRequest) -> Run:
     # fire-and-forget; progress is observable via /stream and polling /runs/{id}
     asyncio.create_task(manager.execute(run))
     return run
+
+
+@router.post("/cleanup")
+def cleanup_runs(req: CleanupRequest) -> dict:
+    # never delete active runs — they must be cancelled first
+    safe = [s for s in req.statuses if s in ("cancelled", "failed", "completed")]
+    return {"deleted": store.delete_runs_by_status(safe)}
+
+
+@router.delete("/{run_id}", status_code=204)
+def delete_run(run_id: str) -> None:
+    run = store.get_run(run_id)
+    if not run:
+        raise HTTPException(404, "run not found")
+    if run.status in (RunStatus.running, RunStatus.queued):
+        raise HTTPException(409, "cancel the run before deleting it")
+    store.delete_run(run_id)
 
 
 @router.get("/{run_id}", response_model=Run)

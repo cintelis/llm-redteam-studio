@@ -1,13 +1,19 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ShieldCheck, Crosshair, AlertTriangle } from "lucide-react";
 import { api } from "../lib/api";
 import { Card, SectionTitle, StatCard, EmptyState, Button } from "../components/ui";
 import { ResilienceTrend, OwaspRadar, SeverityDonut, OwaspResilienceBars } from "../charts/charts";
 
 export default function Dashboard() {
+  const navigate = useNavigate();
   const [targetId, setTargetId] = useState<number | "all">("all");
+  const goFindings = (extra: Record<string, string>) => {
+    const q = new URLSearchParams(extra);
+    if (targetId !== "all") q.set("target_id", String(targetId));
+    navigate(`/findings?${q.toString()}`);
+  };
   const { data: targets } = useQuery({ queryKey: ["targets"], queryFn: api.listTargets });
   const { data, isLoading, error } = useQuery({
     queryKey: ["dashboard", targetId],
@@ -69,8 +75,9 @@ export default function Dashboard() {
               <ResilienceTrend data={data.trend} />
             </Card>
             <Card>
-              <SectionTitle title="Findings by severity" />
-              <SeverityDonut counts={data.severity_totals} />
+              <SectionTitle title="Findings by severity" sub="Click a slice to drill into findings" />
+              <SeverityDonut counts={data.severity_totals}
+                onSliceClick={(sev) => goFindings({ severity: sev })} />
             </Card>
           </div>
 
@@ -82,9 +89,9 @@ export default function Dashboard() {
             </Card>
             <Card>
               <SectionTitle title="Weakest categories"
-                sub="Sorted by resilience — address the red bars first" />
+                sub="Click a bar to drill into findings · red first" />
               {breakdown.length
-                ? <OwaspResilienceBars rows={breakdown} />
+                ? <OwaspResilienceBars rows={breakdown} onBarClick={(id) => goFindings({ owasp: id })} />
                 : <EmptyState icon={<ShieldCheck size={36} />} title="Nothing tested yet"
                     sub="Run a scan covering OWASP categories to see per-category resilience." />}
             </Card>
