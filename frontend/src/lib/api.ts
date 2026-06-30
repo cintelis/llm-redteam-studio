@@ -56,4 +56,10 @@ export const api = {
     `/api/runs/${id}/report${download ? "?download=1" : ""}`,
   compare: (baseId: string, headId: string) =>
     http<RunDiff>(`/api/runs/${baseId}/compare/${headId}`),
+  compareTargets: (body: {
+    base_target_id: number; head_target_id: number;
+    profile: ScanProfile; owasp_filter: string[]; label: string;
+  }) =>
+    http<{ base_run_id: string; head_run_id: string }>(
+      "/api/runs/compare-targets", { method: "POST", body: JSON.stringify(body) }),
 };

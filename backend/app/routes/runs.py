@@ -1,14 +1,24 @@
 import asyncio
+import uuid
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from ..diff import compute_diff
-from ..models import Run, ScanRequest
+from ..models import Engine, Run, RunStatus, ScanProfile, ScanRequest
 from ..report import render_run_report
 from ..runner import manager
 from .. import store
+
+
+class CompareTargetsRequest(BaseModel):
+    base_target_id: int
+    head_target_id: int
+    profile: ScanProfile = ScanProfile.standard
+    owasp_filter: list[str] = Field(default_factory=list)
+    label: str = ""
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
@@ -52,6 +62,29 @@ def run_report(run_id: str, download: bool = False) -> HTMLResponse:
         safe = "".join(c if c.isalnum() else "-" for c in (run.label or run.target_name))[:40]
         headers["Content-Disposition"] = f'attachment; filename="redteam-{safe}-{run.id}.html"'
     return HTMLResponse(render_run_report(run), headers=headers)
+
+
+@router.post("/compare-targets")
+async def compare_targets(req: CompareTargetsRequest) -> dict:
+    base_t = store.get_target(req.base_target_id)
+    head_t = store.get_target(req.head_target_id)
+    if not base_t or not head_t:
+        raise HTTPException(404, "one or both targets not found")
+
+    def mk(target, tag: str) -> Run:
+        return Run(id=uuid.uuid4().hex[:12], target_id=target.id, target_name=target.name,
+                   label=f"{req.label or 'comparison'} · {tag}",
+                   engines=[Engine.promptfoo], profile=req.profile,
+                   owasp_filter=req.owasp_filter, status=RunStatus.queued,
+                   created_at=store.now_iso())
+
+    base_run = mk(base_t, f"A baseline ({base_t.name})")
+    head_run = mk(head_t, f"B ({head_t.name})")
+    store.save_run(base_run)
+    store.save_run(head_run)
+    asyncio.create_task(manager.execute_comparison(
+        [base_run, head_run], [base_t, head_t], req.profile.value, req.owasp_filter))
+    return {"base_run_id": base_run.id, "head_run_id": head_run.id}
 
 
 @router.get("/{base_id}/compare/{head_id}")

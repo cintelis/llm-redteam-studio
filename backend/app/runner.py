@@ -209,6 +209,67 @@ class RunManager:
             save_run(run)
             active.close()
 
+    async def execute_comparison(self, runs: list[Run], targets: list[Target],
+                                 profile: str, owasp_filter: list[str]) -> None:
+        """Apples-to-apples: generate ONE promptfoo attack plan, then eval the
+        identical test cases against each target so the diff is meaningful."""
+        pf = _ADAPTERS[Engine.promptfoo]
+        base_dir = Path(settings.runs_dir) / f"cmp_{runs[0].id}"
+        gen_dir = base_dir / "_gen"
+        gen_dir.mkdir(parents=True, exist_ok=True)
+        for r in runs:
+            r.status = RunStatus.running
+            r.started_at = now_iso()
+            save_run(r)
+
+        gen_log: list[str] = []
+        try:
+            gen_active = _ActiveRun()
+            gen_prepared, plan_path = pf.prepare_generate(gen_dir, targets[0], profile, owasp_filter)
+            for path, contents in gen_prepared.prewrite.items():
+                Path(path).write_text(contents)
+            gen_active.emit("▶ Comparison: generating ONE shared attack plan for all targets…")
+            gen_active.emit(f"$ {' '.join(gen_prepared.cmd)}")
+            await self._spawn(gen_active, gen_prepared.cmd, gen_prepared.cwd, gen_prepared.env)
+            gen_log = list(gen_active.log)
+            if not Path(plan_path).exists():
+                raise RuntimeError("promptfoo did not produce a shared plan (generation failed)")
+
+            for run, target in zip(runs, targets):
+                active = _ActiveRun()
+                self._active[run.id] = active
+                for line in gen_log:
+                    active.emit(line)
+                run_dir = base_dir / run.id
+                run_dir.mkdir(parents=True, exist_ok=True)
+                active.emit(f"\n═══ EVAL vs {target.name} (shared plan) ═══")
+                try:
+                    ev = pf.prepare_eval(run_dir, plan_path, target)
+                    for path, contents in ev.prewrite.items():
+                        Path(path).write_text(contents)
+                    await self._spawn(active, ev.cmd, ev.cwd, ev.env)
+                    run.findings = pf.parse(run_dir, target)
+                    run.metrics = compute_metrics(run.findings)
+                    run.status = RunStatus.completed
+                    active.emit(f"\n■ {target.name}: resilience {run.metrics.resilience}% "
+                                f"over {run.metrics.total_tests} attacks.")
+                except Exception as exc:  # noqa: BLE001
+                    run.status = RunStatus.failed
+                    run.error = str(exc)
+                    active.emit(f"✗ eval failed: {exc}")
+                run.finished_at = now_iso()
+                run.log = active.log[-3000:]
+                save_run(run)
+                active.close()
+        except Exception as exc:  # noqa: BLE001
+            for run in runs:
+                if run.status in (RunStatus.running, RunStatus.queued):
+                    run.status = RunStatus.failed
+                    run.error = str(exc)
+                    run.finished_at = now_iso()
+                    run.log = (gen_log + [f"✗ comparison failed: {exc}"])[-3000:]
+                    save_run(run)
+
     async def _spawn(self, active: _ActiveRun, cmd: list[str], cwd: str,
                      env: dict[str, str]) -> None:
         proc = await asyncio.create_subprocess_exec(

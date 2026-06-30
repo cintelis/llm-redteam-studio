@@ -101,6 +101,53 @@ class PromptfooAdapter(EngineAdapter):
         prefix = _PROVIDER_PREFIX.get(p.provider, "openai")
         return {"id": f"{prefix}:{p.model}", "label": target.name}
 
+    def _redteam_config(self, target: Target, profile: str, owasp_filter: list[str]) -> dict:
+        inject = _inject_var(target)
+        return {
+            "description": f"LLM Red Team Studio — {target.name}",
+            "targets": [self._target_block(target)],
+            "redteam": {
+                "purpose": f"Security assessment of {target.name} against the OWASP LLM Top 10.",
+                "injectVar": inject,
+                "plugins": _plugin_entries(_plugins_for(profile, owasp_filter), inject),
+                "strategies": _strategies_for(profile),
+                "numTests": _num_tests(profile),
+            },
+        }
+
+    # ── Apples-to-apples comparison: generate ONE plan, eval it against N targets ──
+    def prepare_generate(self, gen_dir: Path, ref_target: Target, profile: str,
+                         owasp_filter: list[str]) -> tuple[PreparedRun, str]:
+        """Generate the adversarial test plan once (target-agnostic test cases)."""
+        from ..config import settings
+        cfg_path = str(gen_dir / "gen_config.yaml")
+        plan_path = str(gen_dir / "shared_plan.yaml")
+        pf = settings.promptfoo_cmd
+        cmd = ["sh", "-c", f"{pf} redteam generate --config {shlex.quote(cfg_path)} "
+                           f"--output {shlex.quote(plan_path)} --no-progress-bar"]
+        env = base_env()
+        env["PROMPTFOO_DISABLE_TELEMETRY"] = "1"
+        env["PROMPTFOO_DISABLE_UPDATE"] = "1"
+        cfg = yaml.safe_dump(self._redteam_config(ref_target, profile, owasp_filter), sort_keys=False)
+        return PreparedRun(cmd=cmd, cwd=str(gen_dir), env=env, prewrite={cfg_path: cfg}), plan_path
+
+    def prepare_eval(self, run_dir: Path, plan_src: str, target: Target) -> PreparedRun:
+        """Eval an already-generated plan against `target` (same test cases, swapped
+        target) → results JSON the parser reads."""
+        from ..config import settings
+        plan = yaml.safe_load(Path(plan_src).read_text())
+        plan["targets"] = [self._target_block(target)]   # same tests, this target
+        plan_path = str(run_dir / "plan_for_target.yaml")
+        out_path = str(run_dir / "promptfoo_results.json")
+        pf = settings.promptfoo_cmd
+        cmd = ["sh", "-c", f"{pf} eval --config {shlex.quote(plan_path)} "
+                           f"--output {shlex.quote(out_path)} --no-progress-bar --no-table"]
+        env = base_env()
+        env["PROMPTFOO_DISABLE_TELEMETRY"] = "1"
+        env["PROMPTFOO_DISABLE_UPDATE"] = "1"
+        return PreparedRun(cmd=cmd, cwd=str(run_dir), env=env,
+                           prewrite={plan_path: yaml.safe_dump(plan, sort_keys=False)})
+
     def prepare(self, run_dir: Path, target: Target, profile: str,
                 owasp_filter: list[str]) -> PreparedRun:
         from ..config import settings
