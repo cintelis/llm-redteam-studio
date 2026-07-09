@@ -37,6 +37,35 @@ class Settings(BaseSettings):
     # free — protects the target gateway from a pile-up of concurrent scans.
     max_concurrent_runs: int = 2
 
+    # Env vars a target's ${VAR} references may resolve to. ONLY these names are
+    # substituted into a target's URL/headers — everything else is left literal.
+    # This is a security boundary: it stops a user-registered target from
+    # exfiltrating provider keys (e.g. a header `X: ${OPENAI_API_KEY}` pointed at
+    # an attacker URL). List only the bearer/secret tokens targets legitimately
+    # need. Comma-separated. Provider API keys are deliberately NOT included —
+    # the engines still read them straight from their own environment.
+    # NOTE: field name maps to env var LRTS_ + field name = LRTS_ALLOWED_ENV.
+    allowed_env: str = "GRAPH_API_TOKEN"
+
+    # Optional shared-secret gate. When set, every /api/* request (except
+    # /api/health) must carry `Authorization: Bearer <token>` or `X-API-Token`.
+    # Empty = open (safe only bound to localhost).
+    api_token: str = ""
+
+    # LLM judge for promptfoo (adversarial generation + grading). promptfoo
+    # defaults to OpenAI; override here to use any OpenAI-compatible gateway.
+    # Empty judge_provider => promptfoo's own default (needs a valid OPENAI_API_KEY).
+    #   judge_provider   e.g. "openai:chat:DeepSeek-V3.1" (promptfoo provider id)
+    #   judge_base_url   OpenAI-compatible base, e.g. "https://api.scx.ai/v1"
+    #   judge_api_key_env  env var holding that gateway's key, e.g. "SCX_API"
+    judge_provider: str = ""
+    judge_base_url: str = ""
+    judge_api_key_env: str = ""
+
+    @property
+    def allowed_env_set(self) -> set[str]:
+        return {v.strip() for v in self.allowed_env.split(",") if v.strip()}
+
 
 settings = Settings()
 DATA_DIR.mkdir(parents=True, exist_ok=True)

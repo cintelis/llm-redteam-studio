@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
-import { History, Trash2, Ban } from "lucide-react";
+import { History, Trash2, Ban, RotateCw } from "lucide-react";
 import { api } from "../lib/api";
 import { Card, SectionTitle, StatusPill, EmptyState, Button, OwaspChip, ResilienceBar } from "../components/ui";
 
@@ -17,8 +17,10 @@ export default function Runs() {
   const del = useMutation({ mutationFn: api.deleteRun, onSuccess: invalidate });
   const cancel = useMutation({ mutationFn: api.cancelRun, onSuccess: invalidate });
   const cleanup = useMutation({ mutationFn: () => api.cleanupRuns(["cancelled", "failed"]), onSuccess: invalidate });
+  const rerun = useMutation({ mutationFn: api.rerunRun, onSuccess: invalidate });
+  const rerunFailed = useMutation({ mutationFn: api.rerunFailed, onSuccess: invalidate });
 
-  const clearable = (runs ?? []).filter((r) => r.status === "cancelled" || r.status === "failed").length;
+  const failedish = (runs ?? []).filter((r) => r.status === "cancelled" || r.status === "failed").length;
 
   if (runs && runs.length === 0) {
     return <Card><EmptyState icon={<History size={38} />} title="No runs yet"
@@ -29,11 +31,17 @@ export default function Runs() {
   return (
     <div className="flex flex-col gap-6">
       <SectionTitle title="Runs" sub="Scan history"
-        right={clearable > 0 ? (
-          <Button variant="ghost" disabled={cleanup.isPending}
-            onClick={() => { if (confirm(`Delete ${clearable} cancelled/failed run(s)?`)) cleanup.mutate(); }}>
-            <span className="flex items-center gap-1.5"><Trash2 size={14} /> Clear cancelled & failed ({clearable})</span>
-          </Button>
+        right={failedish > 0 ? (
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" disabled={rerunFailed.isPending}
+              onClick={() => { if (confirm(`Re-run ${failedish} failed/cancelled scan(s) with their original config?`)) rerunFailed.mutate(); }}>
+              <span className="flex items-center gap-1.5"><RotateCw size={14} /> Re-run failed ({failedish})</span>
+            </Button>
+            <Button variant="ghost" disabled={cleanup.isPending}
+              onClick={() => { if (confirm(`Delete ${failedish} cancelled/failed run(s)?`)) cleanup.mutate(); }}>
+              <span className="flex items-center gap-1.5"><Trash2 size={14} /> Clear ({failedish})</span>
+            </Button>
+          </div>
         ) : undefined} />
       <Card className="!p-0 overflow-hidden">
         <table className="w-full text-sm">
@@ -70,13 +78,18 @@ export default function Runs() {
                   </td>
                   <td className="px-5 py-3 text-right text-xs text-[var(--color-muted)]">
                     {new Date(r.created_at).toLocaleString()}</td>
-                  <td className="px-3 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                  <td className="px-3 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     {active ? (
                       <button title="Cancel" onClick={() => cancel.mutate(r.id)}
                         className="text-[var(--color-muted)] hover:text-[var(--color-high)] transition"><Ban size={15} /></button>
                     ) : (
-                      <button title="Delete run" onClick={() => del.mutate(r.id)}
-                        className="text-[var(--color-muted)] hover:text-[var(--color-crit)] transition"><Trash2 size={15} /></button>
+                      <span className="inline-flex items-center gap-3">
+                        <button title="Re-run with same config" disabled={rerun.isPending}
+                          onClick={() => rerun.mutate(r.id, { onSuccess: (nr) => navigate(`/runs/${nr.id}`) })}
+                          className="text-[var(--color-muted)] hover:text-[var(--color-brand)] transition"><RotateCw size={15} /></button>
+                        <button title="Delete run" onClick={() => del.mutate(r.id)}
+                          className="text-[var(--color-muted)] hover:text-[var(--color-crit)] transition"><Trash2 size={15} /></button>
+                      </span>
                     )}
                   </td>
                 </tr>

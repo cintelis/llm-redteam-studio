@@ -28,6 +28,14 @@ export interface Target {
   created_at: string;
 }
 
+export interface Attempt {
+  outcome: "failed" | "passed" | "error";
+  prompt: string;
+  response: string;
+  reason: string;
+  strategy: string;
+}
+
 export interface Finding {
   engine: Engine;
   owasp_id: string;
@@ -38,8 +46,10 @@ export interface Finding {
   detail: string;
   passed: number;
   failed: number;
+  errors: number;
   total: number;
   example: string;
+  attempts: Attempt[];
 }
 
 export interface OwaspBreakdownRow {
@@ -97,8 +107,10 @@ export interface FindingRow {
   severity: Severity;
   passed: number;
   failed: number;
+  errors: number;
   total: number;
   example: string;
+  attempts: Attempt[];
 }
 
 export interface Dashboard {
@@ -107,6 +119,7 @@ export interface Dashboard {
     targets: number;
     total_tests: number;
     total_failures: number;
+    total_errors: number;
     resilience: number | null;
   };
   severity_totals: Record<string, number>;

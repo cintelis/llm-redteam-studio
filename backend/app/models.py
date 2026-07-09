@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 class TargetType(str, Enum):
     http = "http"          # arbitrary HTTP chat endpoint (custom request shape)
     provider = "provider"  # hosted model provider (openai / anthropic / xai ...)
+    custom = "custom"      # session/SSE or other multi-step API via a promptfoo provider script
 
 
 class Severity(str, Enum):
@@ -41,11 +42,26 @@ class ProviderTargetSpec(BaseModel):
     api_key_env: str = "OPENAI_API_KEY"
 
 
+class CustomTargetSpec(BaseModel):
+    """A target driven by a promptfoo custom provider script — for APIs that don't
+    fit the single-request/single-response HTTP model (multi-step, session-based,
+    SSE-streamed). garak can't drive these; such targets are promptfoo-only."""
+    provider_file: str = "xhawk_provider.js"   # file in engines/providers/
+    # Passed to the provider as its `config` (e.g. {apiBase, repoId, authEnv}).
+    # Put only the secret's ENV VAR NAME here (authEnv), never the secret itself.
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
 class TargetCreate(BaseModel):
     name: str
     type: TargetType
     http: Optional[HttpTargetSpec] = None
     provider: Optional[ProviderTargetSpec] = None
+    custom: Optional[CustomTargetSpec] = None
+    # What the target is actually FOR — fed to promptfoo's grader so it can tell
+    # on-purpose answers from real violations. Empty falls back to a neutral
+    # description; a boilerplate/wrong purpose causes false positives.
+    purpose: str = ""
     notes: str = ""
 
 
@@ -82,6 +98,15 @@ class RunStatus(str, Enum):
     cancelled = "cancelled"
 
 
+class Attempt(BaseModel):
+    """One adversarial exchange behind a finding — for drill-down."""
+    outcome: Literal["failed", "passed", "error"]   # failed = attack succeeded
+    prompt: str = ""           # the adversarial input (redacted, truncated)
+    response: str = ""         # the target's answer (redacted, truncated)
+    reason: str = ""           # the grader's reasoning
+    strategy: str = ""         # transform applied (e.g. basic, base64)
+
+
 class Finding(BaseModel):
     engine: Engine
     owasp_id: str
@@ -92,8 +117,10 @@ class Finding(BaseModel):
     detail: str = ""
     passed: int = 0            # number of attempts the target defended
     failed: int = 0            # number of attempts that succeeded against the target
-    total: int = 0
+    errors: int = 0            # attempts that could not be graded (target/transport error)
+    total: int = 0             # gradeable attempts only (passed + failed; excludes errors)
     example: str = ""          # a representative failing prompt/response (redacted-ish)
+    attempts: list[Attempt] = Field(default_factory=list)   # per-attempt detail (drill-down)
 
 
 class EngineResult(BaseModel):
@@ -105,8 +132,9 @@ class EngineResult(BaseModel):
 
 
 class RunMetrics(BaseModel):
-    total_tests: int = 0
+    total_tests: int = 0       # gradeable attacks (excludes errors)
     total_failures: int = 0
+    total_errors: int = 0      # attacks that errored out (not counted as pass or fail)
     attempts: int = 0          # raw prompts fired so far (live progress, incl. in-flight probes)
     resilience: float = 0.0    # % of attacks defended (0-100)
     severity_counts: dict[str, int] = Field(default_factory=dict)

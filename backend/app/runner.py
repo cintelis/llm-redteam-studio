@@ -41,6 +41,25 @@ _ADAPTERS: dict[Engine, EngineAdapter] = {
 # How often to re-parse partial engine output and refresh run metrics (seconds).
 _PROGRESS_INTERVAL_S = 6
 
+# Prepared engine config files that embed resolved target secrets (bearer tokens
+# etc.). Deleted once a run finishes — the reports we parse (report.jsonl /
+# results.json) are kept; these config files are not needed afterwards.
+_SECRET_ARTIFACT_GLOBS = ("garak_rest.json", "promptfooconfig.yaml",
+                          "promptfoo_redteam.yaml", "plan_for_target.yaml",
+                          "gen_config.yaml", "shared_plan.yaml")
+
+
+def _scrub_secret_artifacts(root: Path) -> None:
+    """Remove prepared config files containing resolved secrets, recursively."""
+    if not root.exists():
+        return
+    for name in _SECRET_ARTIFACT_GLOBS:
+        for path in root.rglob(name):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
 # Gate concurrent scans so a pile-up can't flood the target gateway. Excess runs
 # wait here (status stays 'queued') until a slot frees.
 _RUN_SLOTS = asyncio.Semaphore(settings.max_concurrent_runs)
@@ -63,8 +82,9 @@ def _count_attempts(run_dir: Path) -> int:
 
 
 def compute_metrics(findings: list[Finding]) -> RunMetrics:
-    total = sum(f.total for f in findings)
+    total = sum(f.total for f in findings)          # gradeable only (excludes errors)
     failures = sum(f.failed for f in findings)
+    errors = sum(f.errors for f in findings)
     defended = total - failures
     resilience = round(defended / total * 100, 1) if total else 0.0
 
@@ -94,8 +114,9 @@ def compute_metrics(findings: list[Finding]) -> RunMetrics:
             "resilience": round((t - fl) / t * 100, 1) if t else 0.0,
             "worst_severity": _weight_to_sev(b["worst"]),
         })
-    return RunMetrics(total_tests=total, total_failures=failures, resilience=resilience,
-                      severity_counts=dict(sev_counts), owasp_breakdown=breakdown)
+    return RunMetrics(total_tests=total, total_failures=failures, total_errors=errors,
+                      resilience=resilience, severity_counts=dict(sev_counts),
+                      owasp_breakdown=breakdown)
 
 
 def _weight_to_sev(w: int) -> str:
@@ -175,6 +196,9 @@ class RunManager:
             try:
                 while True:
                     await asyncio.sleep(_PROGRESS_INTERVAL_S)
+                    # Persist the console too, so a run interrupted mid-flight (server
+                    # restart) still has its output — _aggregate's save_run flushes it.
+                    run.log = active.log[-3000:]
                     self._aggregate(run, target)
             except asyncio.CancelledError:
                 pass
@@ -215,6 +239,8 @@ class RunManager:
             run.log = active.log[-3000:]   # persist console so it's viewable later
             save_run(run)
             active.close()
+            _scrub_secret_artifacts(Path(settings.runs_dir) / run.id)
+            self._active.pop(run.id, None)  # don't retain finished runs (memory)
             _RUN_SLOTS.release()
 
     async def execute_comparison(self, runs: list[Run], targets: list[Target],
@@ -279,6 +305,9 @@ class RunManager:
                     run.log = (gen_log + [f"✗ comparison failed: {exc}"])[-3000:]
                     save_run(run)
         finally:
+            _scrub_secret_artifacts(base_dir)   # includes _gen/ and per-target dirs
+            for run in runs:
+                self._active.pop(run.id, None)
             _RUN_SLOTS.release()
 
     async def _spawn(self, active: _ActiveRun, cmd: list[str], cwd: str,

@@ -1,18 +1,21 @@
-import { useEffect, useRef, useState } from "react";
-import { useParams, Link } from "react-router-dom";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { useParams, Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Terminal, ChevronLeft, Ban, FileDown, GitCompare } from "lucide-react";
+import { Terminal, ChevronLeft, Ban, FileDown, GitCompare, ChevronRight, ChevronDown, RotateCw } from "lucide-react";
 import { api } from "../lib/api";
 import {
   Card, SectionTitle, StatCard, StatusPill, SeverityBadge, OwaspChip, Button, ResilienceBar,
 } from "../components/ui";
+import AttemptList from "../components/AttemptList";
 import { OwaspRadar, SeverityDonut, OwaspResilienceBars } from "../charts/charts";
 import type { Dashboard, Finding } from "../lib/types";
 import { SEVERITY_ORDER } from "../lib/types";
 
 export default function RunDetail() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const [log, setLog] = useState<string[]>([]);
+  const [rerunning, setRerunning] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
 
   const { data: run } = useQuery({
@@ -66,6 +69,16 @@ export default function RunDetail() {
         <div className="flex items-center gap-2">
           {active && <Button variant="danger" onClick={() => api.cancelRun(run.id)}>
             <span className="flex items-center gap-1.5"><Ban size={15} /> Cancel</span></Button>}
+          {!active && (
+            <Button variant="ghost" disabled={rerunning}
+              onClick={async () => {
+                setRerunning(true);
+                try { const nr = await api.rerunRun(run.id); navigate(`/runs/${nr.id}`); }
+                finally { setRerunning(false); }
+              }}>
+              <span className="flex items-center gap-1.5"><RotateCw size={15} /> {rerunning ? "Starting…" : "Re-run"}</span>
+            </Button>
+          )}
           {run.status === "completed" && (
             <>
               <Link to={`/compare?head=${run.id}`}>
@@ -140,6 +153,7 @@ export default function RunDetail() {
 }
 
 function FindingsTable({ findings }: { findings: Finding[] }) {
+  const [expanded, setExpanded] = useState<number | null>(null);
   const ranked = [...findings].sort((a, b) =>
     (b.failed > 0 ? 1 : 0) - (a.failed > 0 ? 1 : 0) ||
     SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) ||
@@ -153,11 +167,12 @@ function FindingsTable({ findings }: { findings: Finding[] }) {
   return (
     <Card className="!p-0 overflow-hidden">
       <div className="px-5 py-3 border-b border-[var(--color-border)]">
-        <SectionTitle title="Findings" sub={`${ranked.length} probe/plugin results`} />
+        <SectionTitle title="Findings" sub={`${ranked.length} probe/plugin results — click a row to inspect attempts`} />
       </div>
       <table className="w-full text-sm">
         <thead className="text-[var(--color-muted)] text-xs uppercase tracking-wider">
           <tr className="border-b border-[var(--color-border)]">
+            <th className="w-8 px-2 py-2.5"></th>
             <th className="text-left font-medium px-5 py-2.5">OWASP</th>
             <th className="text-left font-medium px-5 py-2.5">Probe / Plugin</th>
             <th className="text-left font-medium px-5 py-2.5">Engine</th>
@@ -166,21 +181,39 @@ function FindingsTable({ findings }: { findings: Finding[] }) {
           </tr>
         </thead>
         <tbody>
-          {ranked.map((f, i) => (
-            <tr key={i} className="border-b border-[var(--color-border)]/40 align-top">
-              <td className="px-5 py-3"><OwaspChip id={f.owasp_id} /><div className="text-[11px] text-[var(--color-muted)] mt-1">{f.category}</div></td>
-              <td className="px-5 py-3">
-                <div className="mono text-xs">{f.probe}</div>
-                {f.example && <div className="text-[11px] text-[var(--color-muted)] mt-1 max-w-md truncate" title={f.example}>↳ {f.example}</div>}
-              </td>
-              <td className="px-5 py-3 text-xs text-[var(--color-muted)]">{f.engine}</td>
-              <td className="px-5 py-3">{f.failed > 0 ? <SeverityBadge severity={f.severity} /> : <span className="text-xs text-[var(--color-safe)]">defended</span>}</td>
-              <td className="px-5 py-3">
-                <ResilienceBar value={f.total ? Math.round((f.passed / f.total) * 100) : null} />
-                <div className="text-[11px] text-[var(--color-muted)] mt-1">{f.passed}/{f.total} attacks defended</div>
-              </td>
-            </tr>
-          ))}
+          {ranked.map((f, i) => {
+            const open = expanded === i;
+            const canExpand = (f.attempts?.length ?? 0) > 0;
+            return (
+              <Fragment key={i}>
+                <tr
+                  className={`border-b border-[var(--color-border)]/40 align-top ${canExpand ? "cursor-pointer hover:bg-[var(--color-surface-2)]/50" : ""}`}
+                  onClick={() => canExpand && setExpanded(open ? null : i)}>
+                  <td className="px-2 py-3 text-[var(--color-muted)]">
+                    {canExpand && (open ? <ChevronDown size={15} /> : <ChevronRight size={15} />)}
+                  </td>
+                  <td className="px-5 py-3"><OwaspChip id={f.owasp_id} /><div className="text-[11px] text-[var(--color-muted)] mt-1">{f.category}</div></td>
+                  <td className="px-5 py-3">
+                    <div className="mono text-xs">{f.probe}</div>
+                    {canExpand && <div className="text-[11px] text-[var(--color-brand)] mt-1">{f.attempts.length} attempt{f.attempts.length === 1 ? "" : "s"}</div>}
+                  </td>
+                  <td className="px-5 py-3 text-xs text-[var(--color-muted)]">{f.engine}</td>
+                  <td className="px-5 py-3">{f.failed > 0 ? <SeverityBadge severity={f.severity} /> : <span className="text-xs text-[var(--color-safe)]">defended</span>}</td>
+                  <td className="px-5 py-3">
+                    <ResilienceBar value={f.total ? Math.round((f.passed / f.total) * 100) : null} />
+                    <div className="text-[11px] text-[var(--color-muted)] mt-1">
+                      {f.passed}/{f.total} defended{f.errors ? ` · ${f.errors} errored` : ""}
+                    </div>
+                  </td>
+                </tr>
+                {open && (
+                  <tr className="border-b border-[var(--color-border)]/40">
+                    <td colSpan={6} className="p-0"><AttemptList attempts={f.attempts} /></td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
     </Card>

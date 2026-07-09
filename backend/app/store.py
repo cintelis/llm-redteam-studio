@@ -3,9 +3,11 @@ their findings/metrics as JSON blobs since they are always read whole."""
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Iterator, Optional
 
 from .config import settings
@@ -36,8 +38,13 @@ def now_iso() -> str:
 
 @contextmanager
 def _conn() -> Iterator[sqlite3.Connection]:
-    conn = sqlite3.connect(settings.db_path)
+    # busy_timeout lets a writer wait for a lock instead of failing immediately;
+    # WAL lets the dashboard read while a run's progress loop writes. Both matter
+    # because concurrent runs each rewrite their Run blob every few seconds.
+    conn = sqlite3.connect(settings.db_path, timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
     try:
         yield conn
         conn.commit()
@@ -53,7 +60,9 @@ def init_db() -> None:
 # ── targets ──────────────────────────────────────────────────────────────────
 def create_target(t: TargetCreate) -> Target:
     spec = {"http": t.http.model_dump() if t.http else None,
-            "provider": t.provider.model_dump() if t.provider else None}
+            "provider": t.provider.model_dump() if t.provider else None,
+            "custom": t.custom.model_dump() if t.custom else None,
+            "purpose": t.purpose}
     created = now_iso()
     with _conn() as c:
         cur = c.execute(
@@ -69,6 +78,7 @@ def _row_to_target(row: sqlite3.Row) -> Target:
     return Target(
         id=row["id"], name=row["name"], type=row["type"], notes=row["notes"],
         created_at=row["created_at"], http=spec.get("http"), provider=spec.get("provider"),
+        custom=spec.get("custom"), purpose=spec.get("purpose", ""),
     )
 
 
@@ -86,7 +96,9 @@ def list_targets() -> list[Target]:
 
 def update_target(tid: int, t: TargetCreate) -> Optional[Target]:
     spec = {"http": t.http.model_dump() if t.http else None,
-            "provider": t.provider.model_dump() if t.provider else None}
+            "provider": t.provider.model_dump() if t.provider else None,
+            "custom": t.custom.model_dump() if t.custom else None,
+            "purpose": t.purpose}
     with _conn() as c:
         cur = c.execute(
             "UPDATE targets SET name=?, type=?, spec=?, notes=? WHERE id=?",
@@ -124,9 +136,21 @@ def list_runs(limit: int = 200) -> list[Run]:
     return [Run.model_validate_json(r["payload"]) for r in rows]
 
 
+def _remove_run_artifacts(rid: str) -> None:
+    """Delete a run's on-disk engine artifacts. These directories hold parsed
+    reports AND the prepared engine config files (which contain resolved target
+    secrets), so leaving them behind on delete both leaks disk and defeats the
+    keep-secrets-out-of-storage intent. `cmp_<id>` is the comparison base dir."""
+    base = Path(settings.runs_dir)
+    for d in (base / rid, base / f"cmp_{rid}"):
+        if d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def delete_run(rid: str) -> None:
     with _conn() as c:
         c.execute("DELETE FROM runs WHERE id=?", (rid,))
+    _remove_run_artifacts(rid)
 
 
 def delete_runs_by_status(statuses: list[str]) -> int:
@@ -135,8 +159,12 @@ def delete_runs_by_status(statuses: list[str]) -> int:
         return 0
     placeholders = ",".join("?" for _ in statuses)
     with _conn() as c:
+        rows = c.execute(f"SELECT id FROM runs WHERE status IN ({placeholders})", statuses).fetchall()
         cur = c.execute(f"DELETE FROM runs WHERE status IN ({placeholders})", statuses)
-        return cur.rowcount
+        deleted = cur.rowcount
+    for row in rows:
+        _remove_run_artifacts(row["id"])
+    return deleted
 
 
 def reconcile_orphaned_runs() -> int:

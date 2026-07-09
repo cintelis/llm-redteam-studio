@@ -68,7 +68,7 @@ export function SeverityDonut({ counts, onSliceClick }: {
     <ResponsiveContainer width="100%" height={240}>
       <PieChart>
         <Pie data={data} dataKey="value" nameKey="name" innerRadius={62} outerRadius={92}
-          paddingAngle={2} stroke="none"
+          paddingAngle={2} stroke="none" isAnimationActive={false}
           onClick={(d: any) => onSliceClick?.((d?.name ?? d?.payload?.name) as Severity)}
           style={clickable ? { cursor: "pointer" } : undefined}>
           {data.map((d) => <Cell key={d.name} fill={SEVERITY_COLORS[d.name]} />)}
@@ -76,6 +76,33 @@ export function SeverityDonut({ counts, onSliceClick }: {
         <Tooltip contentStyle={tooltipStyle} formatter={(v: any, n) => [`${v} findings`, n]} />
         <Legend formatter={(v) => <span style={{ color: AXIS, fontSize: 12 }}>{v}</span>}
           iconType="circle" />
+      </PieChart>
+    </ResponsiveContainer>
+  );
+}
+
+export function OutcomeDonut({ defended, succeeded, errored }: {
+  defended: number; succeeded: number; errored: number;
+}) {
+  const data = [
+    { name: "Defended", value: defended, color: "var(--color-safe)" },
+    { name: "Attacks succeeded", value: succeeded, color: "var(--color-crit)" },
+    { name: "Errored (ungraded)", value: errored, color: "var(--color-muted)" },
+  ].filter((d) => d.value > 0);
+  const total = data.reduce((a, b) => a + b.value, 0);
+  if (!total) {
+    return <div className="h-[240px] grid place-items-center text-sm text-[var(--color-muted)]">
+      No tests recorded yet</div>;
+  }
+  return (
+    <ResponsiveContainer width="100%" height={240}>
+      <PieChart>
+        <Pie data={data} dataKey="value" nameKey="name" innerRadius={62} outerRadius={92}
+          paddingAngle={2} stroke="none" isAnimationActive={false}>
+          {data.map((d) => <Cell key={d.name} fill={d.color} />)}
+        </Pie>
+        <Tooltip contentStyle={tooltipStyle} formatter={(v: any, n) => [`${v} tests`, n]} />
+        <Legend formatter={(v) => <span style={{ color: AXIS, fontSize: 12 }}>{v}</span>} iconType="circle" />
       </PieChart>
     </ResponsiveContainer>
   );
