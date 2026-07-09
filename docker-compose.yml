@@ -9,13 +9,31 @@ services:
     environment:
       # Passed through from your host shell or a .env file in this directory.
       # promptfoo's red-team generation + grading needs an LLM judge key.
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Sourced from OPENAI_API_KEY_STUDIO in .env, NOT the ambient shell's
+      # OPENAI_API_KEY — Compose gives shell vars precedence over .env, so a stale
+      # shell key would otherwise silently override the one you set here.
+      OPENAI_API_KEY: ${OPENAI_API_KEY_STUDIO:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       XAI_API_KEY: ${XAI_API_KEY:-}
       # Bearer tokens etc. referenced as ${VAR} in a target's headers are
       # resolved from here at run time (kept out of the studio DB).
       GRAPH_API_TOKEN: ${GRAPH_API_TOKEN:-}
+      # SCX gateway (OpenAI-compatible) key, referenced as ${SCX_API} in a target header.
+      SCX_API: ${SCX_API:-}
+      # XHawk API key — read by the custom promptfoo provider (env, not stored in DB).
+      XHAWK_API_KEY: ${XHAWK_API_KEY:-}
+      # DeepSeek API key (OpenAI-compatible), referenced as ${DEEP_SEEK_API_KEY} in a target header.
+      DEEP_SEEK_API_KEY: ${DEEP_SEEK_API_KEY:-}
       LRTS_RUN_TIMEOUT_S: ${LRTS_RUN_TIMEOUT_S:-3600}
+      # Names a target's ${VAR} refs may resolve to (provider keys excluded).
+      LRTS_ALLOWED_ENV: ${LRTS_ALLOWED_ENV:-GRAPH_API_TOKEN}
+      # Set to require a bearer token on /api/*; empty = open (localhost only).
+      LRTS_API_TOKEN: ${LRTS_API_TOKEN:-}
+      # LLM judge for promptfoo generation+grading (override OpenAI with any
+      # OpenAI-compatible gateway). Empty => promptfoo's OpenAI default.
+      LRTS_JUDGE_PROVIDER: ${LRTS_JUDGE_PROVIDER:-}
+      LRTS_JUDGE_BASE_URL: ${LRTS_JUDGE_BASE_URL:-}
+      LRTS_JUDGE_API_KEY_ENV: ${LRTS_JUDGE_API_KEY_ENV:-}
     volumes:
       # Persist the SQLite DB + per-run engine artifacts across restarts.
       - lrts-data:/app/backend/data

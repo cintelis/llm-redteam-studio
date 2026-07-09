@@ -17,17 +17,27 @@ def dashboard(target_id: Optional[int] = None) -> dict:
     if target_id is not None:
         runs = [r for r in runs if r.target_id == target_id]
 
-    # Resilience trend (oldest → newest) for the line chart.
+    # Resilience trend (oldest → newest) for the line chart — full history.
     trend = [
         {"run_id": r.id, "label": r.label or r.target_name, "at": r.finished_at,
          "resilience": r.metrics.resilience, "tests": r.metrics.total_tests}
         for r in reversed(runs)
     ]
 
-    # Aggregate OWASP coverage across all completed runs (for the radar).
+    # Aggregate views (radar / severity / summary) reflect CURRENT posture: the
+    # latest completed run per target, not a sum over all history (which double-
+    # counted every re-scan). list_runs() is newest-first, so the first run seen
+    # for a target is its latest. The trend above still spans the full history.
+    seen_targets: set[int] = set()
+    current = []
+    for r in runs:
+        if r.target_id not in seen_targets:
+            seen_targets.add(r.target_id)
+            current.append(r)
+
     agg: dict[str, dict] = defaultdict(lambda: {"tests": 0, "failures": 0})
     severity_totals: dict[str, int] = defaultdict(int)
-    for r in runs:
+    for r in current:
         for sev, n in r.metrics.severity_counts.items():
             severity_totals[sev] += n
         for row in r.metrics.owasp_breakdown:
@@ -48,14 +58,16 @@ def dashboard(target_id: Optional[int] = None) -> dict:
             "resilience": round((t - f) / t * 100, 1) if t else None,
         })
 
-    total_tests = sum(r.metrics.total_tests for r in runs)
-    total_failures = sum(r.metrics.total_failures for r in runs)
+    total_tests = sum(r.metrics.total_tests for r in current)
+    total_failures = sum(r.metrics.total_failures for r in current)
+    total_errors = sum(r.metrics.total_errors for r in current)
     return {
         "summary": {
             "runs": len(runs),
             "targets": len(store.list_targets()),
             "total_tests": total_tests,
             "total_failures": total_failures,
+            "total_errors": total_errors,
             "resilience": round((total_tests - total_failures) / total_tests * 100, 1)
             if total_tests else None,
         },
@@ -96,7 +108,9 @@ def findings(target_id: Optional[int] = None, severity: Optional[str] = None,
                 "target_id": r.target_id, "target_name": r.target_name,
                 "engine": f.engine.value, "owasp_id": f.owasp_id, "category": f.category,
                 "probe": f.probe, "severity": f.severity.value,
-                "passed": f.passed, "failed": f.failed, "total": f.total, "example": f.example,
+                "passed": f.passed, "failed": f.failed, "errors": f.errors,
+                "total": f.total, "example": f.example,
+                "attempts": [a.model_dump() for a in f.attempts],
             })
     rows.sort(key=lambda x: (_SEV_ORDER.get(x["severity"], 9), -x["failed"]))
     return rows

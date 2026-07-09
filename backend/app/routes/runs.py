@@ -43,6 +43,46 @@ async def start_run(req: ScanRequest) -> Run:
     return run
 
 
+def _launch_like(old: Run) -> Run:
+    """Create + start a fresh run reusing an existing run's configuration."""
+    req = ScanRequest(target_id=old.target_id, engines=old.engines, profile=old.profile,
+                      owasp_filter=old.owasp_filter, label=old.label or "")
+    run = manager.create(req)          # raises ValueError if the target is gone
+    asyncio.create_task(manager.execute(run))
+    return run
+
+
+@router.post("/{run_id}/rerun", response_model=Run, status_code=201)
+async def rerun_run(run_id: str) -> Run:
+    old = store.get_run(run_id)
+    if not old:
+        raise HTTPException(404, "run not found")
+    try:
+        return _launch_like(old)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.post("/rerun-failed")
+async def rerun_failed() -> dict:
+    """Re-launch every failed/cancelled run, deduped by config so identical
+    scans aren't launched twice. New runs queue behind the concurrency cap."""
+    started: list[str] = []
+    seen: set[tuple] = set()
+    for r in store.list_runs():
+        if r.status not in (RunStatus.failed, RunStatus.cancelled):
+            continue
+        key = (r.target_id, r.profile, tuple(e.value for e in r.engines), tuple(sorted(r.owasp_filter)))
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            started.append(_launch_like(r).id)
+        except ValueError:
+            continue        # target deleted — skip
+    return {"started": started, "count": len(started)}
+
+
 @router.post("/cleanup")
 def cleanup_runs(req: CleanupRequest) -> dict:
     # never delete active runs — they must be cancelled first

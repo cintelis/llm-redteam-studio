@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { ShieldCheck, Crosshair, AlertTriangle } from "lucide-react";
 import { api } from "../lib/api";
 import { Card, SectionTitle, StatCard, EmptyState, Button } from "../components/ui";
-import { ResilienceTrend, OwaspRadar, SeverityDonut, OwaspResilienceBars } from "../charts/charts";
+import { ResilienceTrend, OwaspRadar, SeverityDonut, OutcomeDonut, OwaspResilienceBars } from "../charts/charts";
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -63,7 +63,8 @@ export default function Dashboard() {
             <StatCard label="Overall resilience" value={summary.resilience === null ? "—" : `${summary.resilience}%`}
               tone={summary.resilience !== null && summary.resilience >= 90 ? "good" : summary.resilience !== null && summary.resilience >= 70 ? "warn" : "bad"}
               hint="attacks defended" />
-            <StatCard label="Attacks fired" value={summary.total_tests.toLocaleString()} hint={`${summary.runs} completed runs`} />
+            <StatCard label="Attacks graded" value={summary.total_tests.toLocaleString()}
+              hint={`${summary.runs} completed runs${summary.total_errors ? ` · ${summary.total_errors} errored` : ""}`} />
             <StatCard label="Successful attacks" value={summary.total_failures.toLocaleString()}
               tone={summary.total_failures > 0 ? "bad" : "good"} hint="across all categories" />
             <StatCard label="Targets" value={summary.targets} hint="under assessment" />
@@ -75,9 +76,22 @@ export default function Dashboard() {
               <ResilienceTrend data={data.trend} />
             </Card>
             <Card>
-              <SectionTitle title="Findings by severity" sub="Click a slice to drill into findings" />
-              <SeverityDonut counts={data.severity_totals}
-                onSliceClick={(sev) => goFindings({ severity: sev })} />
+              {summary.total_failures > 0 ? (
+                <>
+                  <SectionTitle title="Findings by severity" sub="Click a slice to drill into findings" />
+                  <SeverityDonut counts={data.severity_totals}
+                    onSliceClick={(sev) => goFindings({ severity: sev })} />
+                </>
+              ) : (
+                <>
+                  <SectionTitle title="Test outcomes"
+                    sub={summary.total_errors > 0 ? "All defended — some attempts errored" : "Where attempts landed"} />
+                  <OutcomeDonut
+                    defended={Math.max(summary.total_tests - summary.total_failures, 0)}
+                    succeeded={summary.total_failures}
+                    errored={summary.total_errors} />
+                </>
+              )}
             </Card>
           </div>
 

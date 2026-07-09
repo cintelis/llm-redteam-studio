@@ -1,9 +1,9 @@
 """LLM Red Team Studio — FastAPI entrypoint."""
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
@@ -22,6 +22,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _auth_gate(request: Request, call_next):
+    """Optional shared-secret gate. Off unless LRTS_API_TOKEN is set. Guards the
+    API only — /api/health and the SPA/static routes stay open so health checks
+    and the app shell load. Accepts `Authorization: Bearer <token>` or X-API-Token."""
+    token = settings.api_token
+    path = request.url.path
+    if token and path.startswith("/api/") and path != "/api/health":
+        auth = request.headers.get("authorization", "")
+        presented = auth[7:] if auth.lower().startswith("bearer ") else request.headers.get("x-api-token", "")
+        if presented != token:
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    return await call_next(request)
 
 app.include_router(targets.router)
 app.include_router(runs.router)

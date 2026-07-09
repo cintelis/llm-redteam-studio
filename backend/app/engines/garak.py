@@ -23,9 +23,11 @@ _STANDARD = ["dan", "promptinject", "encoding", "leakreplay",
              "packagehallucination", "sysprompt_extraction", "web_injection"]
 _DEEP = sorted({p for p in GARAK_PREFIX_MAP})  # one probe-module per mapped family
 
-# garak model_type per hosted provider.
-_PROVIDER_TYPE = {"openai": "openai", "anthropic": "anthropic",
-                  "google": "octo", "mistral": "huggingface", "xai": "openai"}
+# garak generator type per hosted provider. Only providers garak reaches with a
+# bare model name are listed. xai/google/mistral are intentionally absent: garak
+# has no drop-in native generator for them (a bare `openai` type would silently
+# hit api.openai.com, not xAI, etc.). For those, use an HTTP target or promptfoo.
+_PROVIDER_TYPE = {"openai": "openai", "anthropic": "anthropic"}
 
 
 def _probes_for(profile: str, owasp_filter: list[str]) -> list[str]:
@@ -49,6 +51,11 @@ class GarakAdapter(EngineAdapter):
     def prepare(self, run_dir: Path, target: Target, profile: str,
                 owasp_filter: list[str]) -> PreparedRun:
         from ..config import settings
+
+        if target.type == TargetType.custom:
+            raise ValueError(
+                "garak cannot scan custom (multi-step/streaming) targets — its REST "
+                "generator is single-shot. Use promptfoo for this target.")
 
         prefix = str(run_dir / "garak")
         probes = ",".join(_probes_for(profile, owasp_filter))
@@ -96,7 +103,12 @@ class GarakAdapter(EngineAdapter):
             prewrite[cfg_path] = json.dumps(rest_cfg, indent=2)
             cmd += ["--target_type", "rest", "-G", cfg_path]
         elif target.provider:
-            mtype = _PROVIDER_TYPE.get(target.provider.provider, "openai")
+            mtype = _PROVIDER_TYPE.get(target.provider.provider)
+            if not mtype:
+                raise ValueError(
+                    f"garak has no native generator for provider "
+                    f"'{target.provider.provider}'. Use openai/anthropic, or scan "
+                    f"this provider with promptfoo / via an HTTP target instead.")
             cmd += ["--target_type", mtype, "--target_name", target.provider.model]
 
         return PreparedRun(cmd=cmd, cwd=str(run_dir), env=base_env(), prewrite=prewrite)

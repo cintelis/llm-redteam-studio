@@ -47,6 +47,10 @@ export const api = {
     http<Run>("/api/runs", { method: "POST", body: JSON.stringify(r) }),
   cancelRun: (id: string) =>
     http<{ cancelled: boolean }>(`/api/runs/${id}/cancel`, { method: "POST" }),
+  rerunRun: (id: string) =>
+    http<Run>(`/api/runs/${id}/rerun`, { method: "POST" }),
+  rerunFailed: () =>
+    http<{ started: string[]; count: number }>("/api/runs/rerun-failed", { method: "POST" }),
   deleteRun: (id: string) =>
     http<void>(`/api/runs/${id}`, { method: "DELETE" }),
   cleanupRuns: (statuses: string[] = ["cancelled", "failed"]) =>
@@ -55,11 +59,12 @@ export const api = {
   dashboard: (targetId?: number) =>
     http<Dashboard>(`/api/metrics/dashboard${targetId ? `?target_id=${targetId}` : ""}`),
   owaspCatalog: () => http<OwaspCategory[]>("/api/metrics/owasp"),
-  findings: (p: { target_id?: number; severity?: string; owasp?: string } = {}) => {
+  findings: (p: { target_id?: number; severity?: string; owasp?: string; include_defended?: boolean } = {}) => {
     const q = new URLSearchParams();
     if (p.target_id) q.set("target_id", String(p.target_id));
     if (p.severity) q.set("severity", p.severity);
     if (p.owasp) q.set("owasp", p.owasp);
+    if (p.include_defended) q.set("include_defended", "true");
     const s = q.toString();
     return http<FindingRow[]>(`/api/metrics/findings${s ? `?${s}` : ""}`);
   },
